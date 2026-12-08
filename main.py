@@ -182,12 +182,15 @@ class CalcApp(ft.Container):
         self.evaluated = False
         self.operation = None
         self.active_field = 2
+        self.selections = [None, None, None]
+        self.pending_carets = [None, None, None]
         self.display = ft.TextField(
             border=ft.NoInputBorder(),
             hint_text="0", hint_style=ft.TextStyle(color=ft.Colors.GREY_400),
             color=ft.Colors.WHITE, text_size=30, text_align=ft.TextAlign.RIGHT,
             on_change=self.edited, on_submit=self.enter,
             on_focus=lambda _: self.select_field(2),
+            on_selection_change=self.selection_changed,
         )
         self.status = ft.Text("RAD", color=ft.Colors.GREY_400, size=12, selectable=True)
         self.bounds = [
@@ -196,6 +199,7 @@ class CalcApp(ft.Container):
                 label_style=ft.TextStyle(color=ft.Colors.GREY_400), dense=True,
                 on_focus=lambda _, index=index: self.select_field(index),
                 on_submit=self.enter, visible=False,
+                on_selection_change=self.selection_changed,
             )
             for index in range(2)
         ]
@@ -250,6 +254,35 @@ class CalcApp(ft.Container):
         self.status.value = "RAD"
         self.status.update()
 
+    async def selection_changed(self, event):
+        if not event.selection.is_valid:
+            return
+        index = next(i for i, field in enumerate(self.fields) if field is event.control)
+        pending = self.pending_carets[index]
+        self.pending_carets[index] = None
+        if pending is not None:
+            # Reapply the caret after Flutter reports the text update's end position.
+            self.selections[index] = (pending, pending)
+            if (event.selection.start, event.selection.end) != (pending, pending):
+                # Force a selection-only patch even if Python already sent this offset.
+                event.control.selection = None
+                event.control.update()
+                event.control.selection = ft.TextSelection(pending, pending)
+                event.control.update()
+        else:
+            self.selections[index] = (event.selection.start, event.selection.end)
+
+    @staticmethod
+    def selection_range(expression, selection):
+        if selection is None:
+            return len(expression), len(expression)
+        # Flutter reports UTF-16 offsets, which can differ from Python indices.
+        encoded = expression.encode("utf-16-le")
+        return tuple(
+            len(encoded[:offset * 2].decode("utf-16-le", errors="ignore"))
+            for offset in selection
+        )
+
     def select_field(self, index):
         self.active_field = index
         self.next_button.visible = index < 2
@@ -266,10 +299,14 @@ class CalcApp(ft.Container):
         )
         self.display.hint_text = labels[-1]
         self.display.value = ""
+        self.selections[:] = [None, None, None]
+        self.pending_carets[:] = [None, None, None]
         for index, field in enumerate(self.bounds):
             field.visible = len(labels) == 3
             field.label = labels[index] if field.visible else None
             field.value = ""
+            field.selection = None
+        self.display.selection = None
         self.active_field = 0 if self.bounds[0].visible else 2
         self.next_button.visible = self.active_field < 2
         self.status.value = "RAD"
@@ -298,6 +335,8 @@ class CalcApp(ft.Container):
         self.active_field = 2
         self.operation_row.visible = False
         self.display.hint_text = "0"
+        self.selections[:] = [None, None, None]
+        self.pending_carets[:] = [None, None, None]
 
     async def button_clicked(self, event):
         key = event.control.data
@@ -307,38 +346,61 @@ class CalcApp(ft.Container):
         if key in self.OPERATIONS:
             await self.start_operation(key)
             return
-        field = self.fields[self.active_field]
+        index = self.active_field
+        field = self.fields[index]
         expression = field.value or ""
         if key == "AC":
             self.reset_entry()
             self.display.value = ""
+            self.display.selection = None
             self.edited(event)
             self.update()
             await self.display.focus()
             return
+
+        start, end = self.selection_range(expression, self.selections[index])
+        fresh_result = self.evaluated and start == end == len(expression)
         if key == "⌫":
-            expression = expression[:-1]
-        elif key == "+/-":
-            expression = f"-({expression})" if expression else "-"
-        elif key == "%":
-            expression = f"({expression})/100" if expression else "0"
+            start = max(0, start - 1) if start == end else start
+            token = ""
+        elif key in {"+/-", "%"}:
+            if start == end:
+                start, end = 0, len(expression)
+            selected = expression[start:end]
+            if key == "+/-":
+                token = f"-({selected})" if selected else "-"
+            else:
+                token = f"({selected})/100" if selected else "0"
         elif key in self.FUNCTION_KEYS:
             function = self.FUNCTION_KEYS[key]
-            expression = f"{function}({expression})" if self.evaluated else f"{expression}{function}("
+            if fresh_result:
+                start = 0
+            selected = expression[start:end]
+            token = f"{function}({selected})" if selected else f"{function}("
         else:
-            if self.evaluated and key not in self.OPERATORS:
-                expression = ""
-            expression += key
-        self.set_value(field, expression)
+            if fresh_result and key not in self.OPERATORS:
+                start = 0
+            token = key
+        updated = expression[:start] + token + expression[end:]
+        await self.set_value(index, updated, start + len(token))
 
-    def set_value(self, field, expression):
-        self.evaluated = False
+    async def set_value(self, index, expression, caret):
         if len(expression) > 100:
             self.status.value = "式は100文字までです。"
-        else:
-            field.value = expression
-            self.status.value = "RAD"
-            field.update()
+            self.status.update()
+            return
+
+        self.evaluated = False
+        field = self.fields[index]
+        await field.focus()
+        offset = len(expression[:caret].encode("utf-16-le")) // 2
+        selection = ft.TextSelection(base_offset=offset, extent_offset=offset)
+        self.selections[index] = (offset, offset)
+        self.pending_carets[index] = offset if field.value != expression and caret < len(expression) else None
+        field.value = expression
+        field.selection = selection
+        self.status.value = "RAD"
+        field.update()
         self.status.update()
 
     def evaluate(self):
@@ -372,6 +434,9 @@ class CalcApp(ft.Container):
             return
         self.reset_entry()
         self.display.value = result
+        offset = len(result.encode("utf-16-le")) // 2
+        self.display.selection = ft.TextSelection(base_offset=offset, extent_offset=offset)
+        self.selections[2] = (offset, offset)
         self.status.value = "RAD"
         self.evaluated = True
         self.update()

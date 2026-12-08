@@ -2,7 +2,7 @@ import math
 
 import flet as ft
 
-from matrix_view import LinearAlgebraView
+from scientific_view import ScientificView
 
 
 class DigitButton(ft.Button):
@@ -153,11 +153,11 @@ def main(page: ft.Page):
         [CalcApp()], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         alignment=ft.MainAxisAlignment.CENTER, expand=True,
     )
-    linear_algebra = LinearAlgebraView()
+    scientific = ScientificView()
 
     def switch_mode(event):
         calculator.visible = "basic" in event.control.selected
-        linear_algebra.visible = not calculator.visible
+        scientific.visible = not calculator.visible
         page.update()
 
     page.add(
@@ -165,12 +165,12 @@ def main(page: ft.Page):
             selected=["basic"],
             segments=[
                 ft.Segment(value="basic", label=ft.Text("通常電卓")),
-                ft.Segment(value="linear", label=ft.Text("線形代数")),
+                ft.Segment(value="scientific", label=ft.Text("科学計算")),
             ],
             on_change=switch_mode,
         ),
         calculator,
-        linear_algebra,
+        scientific,
     )
 
 

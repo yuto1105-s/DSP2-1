@@ -155,7 +155,7 @@ class CalcApp(ft.Container):
         ("dy/dx", "∫ 不定", "∫ 定", "Σ", "漸化式"),
     )
     BASIC_KEYS = (
-        ("AC", "+/-", "%", "÷"),
+        ("C / AC", "+/-", "%", "÷"),
         ("7", "8", "9", "×"),
         ("4", "5", "6", "-"),
         ("1", "2", "3", "+"),
@@ -221,12 +221,26 @@ class CalcApp(ft.Container):
         )
 
     def button(self, key, scientific=False):
+        if key == "C / AC":
+            return ft.GestureDetector(
+                expand=1,
+                mouse_cursor=ft.MouseCursor.CLICK,
+                tooltip="1回クリックで1文字削除・ダブルクリックで全消去",
+                on_tap=self.delete_character,
+                on_double_tap=self.clear_all,
+                content=ft.Container(
+                    ft.Text(key, color=ft.Colors.BLACK),
+                    height=44, alignment=ft.Alignment.CENTER,
+                    bgcolor=ft.Colors.BLUE_GREY_200,
+                    border_radius=ft.BorderRadius.all(22),
+                ),
+            )
         background, foreground = ft.Colors.GREY_800, ft.Colors.WHITE
         if scientific:
             background = ft.Colors.BLUE_GREY_800
         elif key in self.OPERATORS or key == "=":
             background = ft.Colors.INDIGO_400
-        elif key in {"AC", "+/-", "%"}:
+        elif key in {"+/-", "%"}:
             background, foreground = ft.Colors.BLUE_GREY_200, ft.Colors.BLACK
         content = self.operation_text(key) if key.startswith("∫") else key
         return ft.Button(
@@ -338,6 +352,25 @@ class CalcApp(ft.Container):
         self.selections[:] = [None, None, None]
         self.pending_carets[:] = [None, None, None]
 
+    async def delete_character(self, _):
+        index = self.active_field
+        expression = self.fields[index].value or ""
+        start, end = self.selection_range(expression, self.selections[index])
+        if start == end:
+            if start == 0:
+                return
+            start -= 1
+        await self.set_value(index, expression[:start] + expression[end:], start)
+
+    async def clear_all(self, event):
+        self.reset_entry()
+        for field in self.fields:
+            field.value = ""
+            field.selection = None
+        self.edited(event)
+        self.update()
+        await self.display.focus()
+
     async def button_clicked(self, event):
         key = event.control.data
         if key == "=":
@@ -346,24 +379,13 @@ class CalcApp(ft.Container):
         if key in self.OPERATIONS:
             await self.start_operation(key)
             return
+        if key == "⌫":
+            await self.delete_character(event)
+            return
         index = self.active_field
         field = self.fields[index]
         expression = field.value or ""
-        if key == "AC":
-            self.reset_entry()
-            self.display.value = ""
-            self.display.selection = None
-            self.edited(event)
-            self.update()
-            await self.display.focus()
-            return
-
-        start, end = self.selection_range(expression, self.selections[index])
-        fresh_result = self.evaluated and start == end == len(expression)
-        if key == "⌫":
-            start = max(0, start - 1) if start == end else start
-            token = ""
-        elif key in {"+/-", "%"}:
+        if key in {"+/-", "%"}:
             if start == end:
                 start, end = 0, len(expression)
             selected = expression[start:end]

@@ -2,6 +2,8 @@ import math
 
 import flet as ft
 
+from matrix_view import LinearAlgebraView
+
 
 class DigitButton(ft.Button):
     def __init__(self, content, on_click, expand=1):
@@ -143,11 +145,34 @@ class CalcApp(ft.Container):
 
 
 def main(page: ft.Page):
-    page.title = "電卓デモ"
-    page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
-    page.vertical_alignment = ft.MainAxisAlignment.CENTER
-    page.add(CalcApp())
+    page.title = "電卓"
+    page.fonts = {"Calculator Japanese": "fonts/CalculatorJapanese.otf"}
+    page.theme = ft.Theme(font_family="Calculator Japanese")
+    page.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
+    calculator = ft.Column(
+        [CalcApp()], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        alignment=ft.MainAxisAlignment.CENTER, expand=True,
+    )
+    linear_algebra = LinearAlgebraView()
+
+    def switch_mode(event):
+        calculator.visible = "basic" in event.control.selected
+        linear_algebra.visible = not calculator.visible
+        page.update()
+
+    page.add(
+        ft.SegmentedButton(
+            selected=["basic"],
+            segments=[
+                ft.Segment(value="basic", label=ft.Text("通常電卓")),
+                ft.Segment(value="linear", label=ft.Text("線形代数")),
+            ],
+            on_change=switch_mode,
+        ),
+        calculator,
+        linear_algebra,
+    )
 
 
 if __name__ == "__main__":
-    ft.run(main)
+    ft.run(main, no_cdn=True)

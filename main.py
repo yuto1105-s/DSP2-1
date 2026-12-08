@@ -1,5 +1,4 @@
 import ast
-import math
 import operator
 
 import flet as ft
@@ -113,267 +112,168 @@ def sequence(expression, lower, upper):
     return [(index, term) for index, term in zip(range(start, stop + 1), terms)], sp.Add(*terms)
 
 
-class ScientificView(ft.Column):
-    def __init__(self):
-        super().__init__(visible=False, expand=True, scroll=ft.ScrollMode.AUTO)
-        self.expression = ft.TextField(
-            label="式", hint_text="sin(π/2)  /  x^2 + 2*y  /  n^2",
-            width=640, max_length=100, on_submit=self.evaluate,
-        )
-        self.variable = ft.Dropdown(
-            label="変数", value="x", width=92,
-            options=[ft.DropdownOption(name) for name in ("x", "y", "z", "n", "t", "a", "b")],
-        )
-        self.lower = ft.TextField(label="積分の下限", width=132)
-        self.upper = ft.TextField(label="積分の上限", width=132)
-        self.first = ft.TextField(label="開始 n", value="1", width=112)
-        self.last = ft.TextField(label="終了 n", value="5", width=112)
-        self.controls = [
-            self.expression,
-            ft.Text("三角関数の角度はラジアン。掛け算は * を入力します。"),
-            self.keys(("sin", "sin("), ("cos", "cos("), ("tan", "tan("),
-                      ("ln", "ln("), ("log₁₀", "log10("), ("√", "sqrt("), ("exp", "exp(")),
-            self.keys(*[(symbol, symbol) for symbol in ("x", "y", "z", "n", "t", "a", "b", "π", "e")]),
-            self.keys(*[(key, key) for key in "7894561230.()+-*/^"]),
-            ft.Row([
-                ft.Button("計算", on_click=self.evaluate),
-                ft.OutlinedButton("⌫", on_click=lambda _: self.set_expression((self.expression.value or "")[:-1])),
-                ft.OutlinedButton("AC", on_click=lambda _: self.set_expression("")),
-            ], wrap=True),
-            ft.Divider(),
-            ft.Row([
-                self.variable,
-                ft.Button("微分", on_click=lambda _: self.run("微分", "differentiate")),
-                ft.Button("積分", on_click=lambda _: self.run("積分", "integrate")),
-                self.lower,
-                self.upper,
-            ], wrap=True),
-            ft.Text("上下限を空欄にすると不定積分になります。"),
-            ft.Divider(),
-            ft.Row([
-                self.first,
-                self.last,
-                ft.Button("数列・和", on_click=self.show_sequence),
-            ], wrap=True),
-            ft.Text("数列の一般項を n の式で入力します。"),
-        ]
-
-    def keys(self, *buttons):
-        return ft.Row([
-            ft.OutlinedButton(label, on_click=lambda _, text=token: self.append(text))
-            for label, token in buttons
-        ], wrap=True)
-
-    def append(self, text):
-        self.set_expression((self.expression.value or "") + text)
-
-    def set_expression(self, value):
-        if len(value) <= 100:
-            self.expression.value = value
-            self.expression.update()
-
-    def evaluate(self, _):
-        self.run("計算結果", "evaluate")
-
-    def run(self, title, operation):
-        def result(expression):
-            value = calculate(
-                operation, expression, self.variable.value,
-                self.lower.value or "", self.upper.value or "",
-            )
-            return [ft.Text(value, size=22, selectable=True)]
-
-        self.show_result(title, result)
-
-    def show_sequence(self, _):
-        def result(expression):
-            terms, total = sequence(expression, self.first.value or "", self.last.value or "")
-            return [ft.Text(f"和 = {total}", size=22, selectable=True)] + [
-                ft.Text(f"n = {index}   →   {term}", selectable=True) for index, term in terms
-            ]
-
-        self.show_result("数列・和", result)
-
-    def show_result(self, title, render):
-        try:
-            contents = render(parse_entry(self.expression.value or ""))
-        except (ValueError, ArithmeticError, NotImplementedError) as error:
-            contents = [ft.Text(str(error), color=ft.Colors.RED_700, selectable=True)]
-        self.page.show_dialog(ft.AlertDialog(
-            modal=True,
-            title=ft.Text(title),
-            content=ft.Column(
-                contents, width=450, tight=True, scroll=ft.ScrollMode.AUTO,
-            ),
-            actions=[ft.TextButton("閉じる", on_click=lambda _: self.page.pop_dialog())],
-        ))
-
-
-class DigitButton(ft.Button):
-    def __init__(self, content, on_click, expand=1):
-        super().__init__(
-            content=content,
-            expand=expand,
-            bgcolor=ft.Colors.GREY_800,
-            color=ft.Colors.WHITE,
-            on_click=on_click,
-        )
-
-
-class ActionButton(ft.Button):
-    def __init__(self, content, on_click):
-        super().__init__(
-            content=content,
-            expand=1,
-            bgcolor=ft.Colors.INDIGO_400,
-            color=ft.Colors.WHITE,
-            on_click=on_click,
-        )
-
-
-class ExtraActionButton(ft.Button):
-    def __init__(self, content, on_click):
-        super().__init__(
-            content=content,
-            expand=1,
-            bgcolor=ft.Colors.BLUE_GREY_200,
-            color=ft.Colors.BLACK,
-            on_click=on_click,
-        )
-
-
 class CalcApp(ft.Container):
-    def __init__(self):
-        super().__init__()
-        self.width = 350
-        self.bgcolor = ft.Colors.GREY_900
-        self.border_radius = ft.BorderRadius.all(20)
-        self.padding = 20
-        self.result = ft.Text(value="0", size=24, color=ft.Colors.WHITE)
-        self.reset()
+    SCIENTIFIC_KEYS = (
+        ("sin", "cos", "tan", "ln"),
+        ("log10", "sqrt", "exp", "π"),
+        ("x", "y", "n", "e"),
+        ("(", ")", "^", "⌫"),
+        ("微分", "積分", "数列", "z"),
+    )
+    BASIC_KEYS = (
+        ("AC", "+/-", "%", "÷"),
+        ("7", "8", "9", "×"),
+        ("4", "5", "6", "-"),
+        ("1", "2", "3", "+"),
+        ("0", ".", "="),
+    )
+    FUNCTION_KEYS = {
+        "sin": "sin", "cos": "cos", "tan": "tan", "ln": "ln",
+        "log10": "log10", "sqrt": "sqrt", "exp": "exp",
+    }
+    OPERATORS = {"+", "-", "×", "÷", "^"}
 
-        click = self.button_clicked
-        self.content = ft.Column(
-            controls=[
-                ft.Row(controls=[self.result], alignment=ft.MainAxisAlignment.END),
-                ft.Row(controls=[
-                    ExtraActionButton("AC", click),
-                    ExtraActionButton("+/-", click),
-                    ExtraActionButton("%", click),
-                    ActionButton("/", click),
-                ]),
-                ft.Row(controls=[
-                    DigitButton("7", click),
-                    DigitButton("8", click),
-                    DigitButton("9", click),
-                    ActionButton("*", click),
-                ]),
-                ft.Row(controls=[
-                    DigitButton("4", click),
-                    DigitButton("5", click),
-                    DigitButton("6", click),
-                    ActionButton("-", click),
-                ]),
-                ft.Row(controls=[
-                    DigitButton("1", click),
-                    DigitButton("2", click),
-                    DigitButton("3", click),
-                    ActionButton("+", click),
-                ]),
-                ft.Row(controls=[
-                    DigitButton("0", click, expand=2),
-                    DigitButton(".", click),
-                    ActionButton("=", click),
-                ]),
-            ],
+    def __init__(self):
+        super().__init__(
+            width=690, padding=16, bgcolor=ft.Colors.GREY_900,
+            border_radius=ft.BorderRadius.all(20),
         )
+        self.evaluated = False
+        self.display = ft.TextField(
+            border=ft.InputBorder.NONE,
+            hint_text="0", hint_style=ft.TextStyle(color=ft.Colors.GREY_400),
+            color=ft.Colors.WHITE, text_size=30, text_align=ft.TextAlign.RIGHT,
+            on_change=self.edited, on_submit=self.evaluate,
+        )
+        self.status = ft.Text("RAD", color=ft.Colors.GREY_400, size=12, selectable=True)
+        rows = []
+        for science, basic in zip(self.SCIENTIFIC_KEYS, self.BASIC_KEYS):
+            rows.append(ft.Row([
+                ft.Row([self.button(key, scientific=True) for key in science], expand=1),
+                ft.Row([self.button(key) for key in basic], expand=1),
+            ], spacing=16))
+        self.content = ft.Column(
+            [self.display, self.status, *rows], horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+        )
+
+    def button(self, key, scientific=False):
+        background, foreground = ft.Colors.GREY_800, ft.Colors.WHITE
+        if scientific:
+            background = ft.Colors.BLUE_GREY_800
+        elif key in self.OPERATORS or key == "=":
+            background = ft.Colors.INDIGO_400
+        elif key in {"AC", "+/-", "%"}:
+            background, foreground = ft.Colors.BLUE_GREY_200, ft.Colors.BLACK
+        return ft.Button(
+            key, expand=2 if key == "0" else 1, height=44,
+            bgcolor=background, color=foreground, style=ft.ButtonStyle(padding=0),
+            on_click=self.button_clicked,
+        )
+
+    def edited(self, _):
+        self.evaluated = False
+        self.status.value = "RAD"
+        self.status.update()
 
     def button_clicked(self, event):
-        data = event.control.content
+        key = event.control.content
+        expression = self.display.value or ""
+        if key == "=":
+            self.evaluate(event)
+            return
+        if key in {"微分", "積分", "数列"}:
+            self.show_options(key, expression)
+            return
+        if key == "AC":
+            expression = ""
+        elif key == "⌫":
+            expression = expression[:-1]
+        elif key == "+/-":
+            expression = f"-({expression})" if expression else "-"
+        elif key == "%":
+            expression = f"({expression})/100" if expression else "0"
+        elif key in self.FUNCTION_KEYS:
+            function = self.FUNCTION_KEYS[key]
+            expression = f"{function}({expression})" if self.evaluated else f"{expression}{function}("
+        else:
+            if self.evaluated and key not in self.OPERATORS:
+                expression = ""
+            expression += key
+        self.set_display(expression)
 
+    def set_display(self, expression):
+        self.evaluated = False
+        if len(expression) > 100:
+            self.status.value = "式は100文字までです。"
+        else:
+            self.display.value = expression
+            self.status.value = "RAD"
+            self.display.update()
+        self.status.update()
+
+    def evaluate(self, _):
         try:
-            if data == "AC":
-                self.result.value = "0"
-                self.reset()
-            elif data == "." or data.isdigit():
-                if self.new_operand or self.result.value == "0":
-                    self.result.value = "0." if data == "." else data
-                elif data != "." or "." not in self.result.value:
-                    if len(self.result.value) < 15:
-                        self.result.value += data
-                self.new_operand = False
-            elif self.result.value == "Error":
-                return
-            elif data in {"+", "-", "*", "/", "="}:
-                if data == "=" and self.operator is None:
-                    return
-                value = float(self.result.value)
-                if self.operator is not None and (not self.new_operand or data == "="):
-                    value = self.calculate(self.operand1, value, self.operator)
-                    self.result.value = self.format_number(value)
-                self.operand1 = value
-                self.operator = None if data == "=" else data
-                self.new_operand = True
-            elif data == "%":
-                self.result.value = self.format_number(float(self.result.value) / 100)
-                self.new_operand = False
-            elif data == "+/-":
-                self.result.value = self.format_number(-float(self.result.value))
-                self.new_operand = False
-        except (ArithmeticError, ValueError):
-            self.result.value = "Error"
-            self.reset()
+            result = calculate("evaluate", parse_entry(self.display.value or "0"))
+        except (ValueError, ArithmeticError) as error:
+            self.status.value = str(error)
+            self.status.update()
+            return
+        if len(result) > 100:
+            self.show_dialog("計算結果", [ft.Text(result, selectable=True)])
+            return
+        self.set_display(result)
+        self.evaluated = True
 
-        self.update()
+    def show_options(self, operation, expression):
+        variable = ft.Dropdown(
+            label="変数", value="x", width=100,
+            options=[ft.DropdownOption(name) for name in ("x", "y", "z", "n", "t", "a", "b")],
+        )
+        lower = ft.TextField(label="下限", width=120)
+        upper = ft.TextField(label="上限", width=120)
+        if operation == "数列":
+            lower.label, lower.value = "開始 n", "1"
+            upper.label, upper.value = "終了 n", "5"
+            fields = [ft.Text("一般項の変数には n を使います。"), ft.Row([lower, upper])]
+        elif operation == "積分":
+            fields = [ft.Row([variable, lower, upper]), ft.Text("上下限を空欄にすると不定積分になります。")]
+        else:
+            fields = [variable]
 
-    def format_number(self, num):
-        if not math.isfinite(num):
-            raise ValueError("The result is not finite.")
-        return "0" if num == 0 else format(num, ".12g")
+        def calculate_result(_):
+            try:
+                parsed = parse_entry(expression or "0")
+                if operation == "数列":
+                    terms, total = sequence(parsed, lower.value or "", upper.value or "")
+                    result = f"和 = {total}\n" + "\n".join(f"n = {index}   →   {term}" for index, term in terms)
+                else:
+                    kind = "integrate" if operation == "積分" else "differentiate"
+                    result = calculate(kind, parsed, variable.value, lower.value or "", upper.value or "")
+            except (ValueError, ArithmeticError, NotImplementedError) as error:
+                result = str(error)
+            self.page.pop_dialog()
+            self.show_dialog(operation, [ft.Text(result, size=18, selectable=True)])
 
-    def calculate(self, operand1, operand2, operator):
-        if operator == "+":
-            return operand1 + operand2
-        if operator == "-":
-            return operand1 - operand2
-        if operator == "*":
-            return operand1 * operand2
-        if operator == "/":
-            return operand1 / operand2
-        raise ValueError(f"Unknown operator: {operator}")
+        self.show_dialog(operation, [ft.Text(expression or "0", selectable=True), *fields], calculate_result)
 
-    def reset(self):
-        self.operand1 = 0
-        self.operator = None
-        self.new_operand = True
+    def show_dialog(self, title, controls, calculate_result=None):
+        actions = [ft.TextButton("閉じる", on_click=lambda _: self.page.pop_dialog())]
+        if calculate_result is not None:
+            actions.append(ft.Button("計算", on_click=calculate_result))
+        self.page.show_dialog(ft.AlertDialog(
+            modal=True, title=ft.Text(title), actions=actions,
+            content=ft.Column(controls, width=390, tight=True, scroll=ft.ScrollMode.AUTO),
+        ))
 
 
 def main(page: ft.Page):
     page.title = "電卓"
-    page.horizontal_alignment = ft.CrossAxisAlignment.STRETCH
-    calculator = ft.Column(
-        [CalcApp()], horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        alignment=ft.MainAxisAlignment.CENTER, expand=True,
-    )
-    scientific = ScientificView()
-
-    def switch_mode(event):
-        calculator.visible = "basic" in event.control.selected
-        scientific.visible = not calculator.visible
-        page.update()
-
-    page.add(
-        ft.SegmentedButton(
-            selected=["basic"],
-            segments=[
-                ft.Segment(value="basic", label=ft.Text("通常電卓")),
-                ft.Segment(value="scientific", label=ft.Text("科学計算")),
-            ],
-            on_change=switch_mode,
-        ),
-        calculator,
-        scientific,
-    )
+    page.vertical_alignment = ft.MainAxisAlignment.CENTER
+    page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
+    page.add(ft.Row(
+        [CalcApp()], alignment=ft.MainAxisAlignment.CENTER,
+        scroll=ft.ScrollMode.AUTO,
+    ))
 
 
 if __name__ == "__main__":

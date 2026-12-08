@@ -112,13 +112,46 @@ def sequence(expression, lower, upper):
     return [(index, term) for index, term in zip(range(start, stop + 1), terms)], sp.Add(*terms)
 
 
+def recurrence(expression, initial, last):
+    n, previous = sp.symbols("n a")
+    try:
+        stop = int(last)
+    except ValueError as error:
+        raise ValueError("最終添字には整数を入力してください。") from error
+    if not 0 <= stop <= 50:
+        raise ValueError("最終添字は0〜50にしてください。")
+    try:
+        polynomial = sp.Poly(expression, previous)
+    except sp.PolynomialError as error:
+        raise ValueError("a に関して一次の漸化式を入力してください。") from error
+    if polynomial.degree() > 1 or previous in initial.free_symbols or n in initial.free_symbols:
+        raise ValueError("a に関して一次の漸化式と、a・n を含まない初項を入力してください。")
+
+    slope = polynomial.nth(1)
+    offset = polynomial.nth(0)
+    values = [initial]
+    for index in range(stop):
+        value = slope.subs(n, index) * values[-1] + offset.subs(n, index)
+        if value.has(sp.oo, -sp.oo, sp.zoo, sp.nan):
+            raise ValueError(f"a({index + 1}) が定義されません。")
+        if sp.count_ops(value) > 1000:
+            raise ValueError("式が複雑すぎます。最終添字を小さくしてください。")
+        values.append(value)
+    term = sp.Function("a")
+    try:
+        general = sp.rsolve(term(n + 1) - slope * term(n) - offset, term(n), {term(0): initial})
+    except (ValueError, NotImplementedError, sp.PolynomialError):
+        general = None
+    return general, values
+
+
 class CalcApp(ft.Container):
     SCIENTIFIC_KEYS = (
         ("sin", "cos", "tan", "ln"),
         ("log10", "sqrt", "exp", "π"),
         ("x", "y", "n", "e"),
         ("(", ")", "^", "⌫"),
-        ("微分", "積分", "数列", "z"),
+        ("dy/dx", "∫ 不定", "∫ 定", "Σ", "漸化式"),
     )
     BASIC_KEYS = (
         ("AC", "+/-", "%", "÷"),
@@ -132,6 +165,13 @@ class CalcApp(ft.Container):
         "log10": "log10", "sqrt": "sqrt", "exp": "exp",
     }
     OPERATORS = {"+", "-", "×", "÷", "^"}
+    OPERATIONS = {
+        "dy/dx": ("微分する関数",),
+        "∫ 不定": ("被積分関数",),
+        "∫ 定": ("上限", "下限", "被積分関数"),
+        "Σ": ("終了 n", "開始 n", "一般項（n の式）"),
+        "漸化式": ("初項 a(0)", "最終添字", "a(n+1) の式（a は a(n)）"),
+    }
 
     def __init__(self):
         super().__init__(
@@ -139,13 +179,32 @@ class CalcApp(ft.Container):
             border_radius=ft.BorderRadius.all(20),
         )
         self.evaluated = False
+        self.operation = None
+        self.active_field = 2
         self.display = ft.TextField(
-            border=ft.InputBorder.NONE,
+            border=ft.NoInputBorder(),
             hint_text="0", hint_style=ft.TextStyle(color=ft.Colors.GREY_400),
             color=ft.Colors.WHITE, text_size=30, text_align=ft.TextAlign.RIGHT,
-            on_change=self.edited, on_submit=self.evaluate,
+            on_change=self.edited, on_submit=self.enter,
+            on_focus=lambda _: self.select_field(2),
         )
         self.status = ft.Text("RAD", color=ft.Colors.GREY_400, size=12, selectable=True)
+        self.bounds = [
+            ft.TextField(
+                width=122, height=48, color=ft.Colors.WHITE,
+                label_style=ft.TextStyle(color=ft.Colors.GREY_400), dense=True,
+                on_focus=lambda _, index=index: self.select_field(index),
+                on_submit=self.enter, visible=False,
+            )
+            for index in range(2)
+        ]
+        self.operation_label = ft.Text("", size=21, color=ft.Colors.WHITE)
+        self.next_button = ft.TextButton("次へ", on_click=self.advance, visible=False)
+        self.fields = [*self.bounds, self.display]
+        self.operation_row = ft.Row([
+            self.operation_label, ft.Column(self.bounds, spacing=4, tight=True),
+            self.next_button,
+        ], visible=False)
         rows = []
         for science, basic in zip(self.SCIENTIFIC_KEYS, self.BASIC_KEYS):
             rows.append(ft.Row([
@@ -153,7 +212,7 @@ class CalcApp(ft.Container):
                 ft.Row([self.button(key) for key in basic], expand=1),
             ], spacing=16))
         self.content = ft.Column(
-            [self.display, self.status, *rows], horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+            [self.operation_row, self.display, self.status, *rows], horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
         )
 
     def button(self, key, scientific=False):
@@ -175,18 +234,70 @@ class CalcApp(ft.Container):
         self.status.value = "RAD"
         self.status.update()
 
-    def button_clicked(self, event):
+    def select_field(self, index):
+        self.active_field = index
+        self.next_button.visible = index < 2
+        self.next_button.update()
+
+    async def start_operation(self, operation):
+        self.operation = operation
+        self.evaluated = False
+        labels = self.OPERATIONS[operation]
+        self.operation_row.visible = True
+        self.operation_label.value = operation
+        self.display.hint_text = labels[-1]
+        self.display.value = ""
+        for index, field in enumerate(self.bounds):
+            field.visible = len(labels) == 3
+            field.label = labels[index] if field.visible else None
+            field.value = ""
+        self.active_field = 0 if self.bounds[0].visible else 2
+        self.next_button.visible = self.active_field < 2
+        self.status.value = "RAD"
+        self.update()
+        await self.fields[self.active_field].focus()
+
+    async def advance(self, _):
+        field = self.fields[self.active_field]
+        if not (field.value or "").strip():
+            self.status.value = f"{field.label}を入力してください。"
+            self.status.update()
+            return
+        self.select_field(self.active_field + 1)
+        self.status.value = "RAD"
+        self.status.update()
+        await self.fields[self.active_field].focus()
+
+    async def enter(self, event):
+        if self.active_field < 2:
+            await self.advance(event)
+        else:
+            self.evaluate()
+
+    def reset_entry(self):
+        self.operation = None
+        self.active_field = 2
+        self.operation_row.visible = False
+        self.display.hint_text = "0"
+
+    async def button_clicked(self, event):
         key = event.control.content
-        expression = self.display.value or ""
         if key == "=":
-            self.evaluate(event)
+            await self.enter(event)
             return
-        if key in {"微分", "積分", "数列"}:
-            self.show_options(key, expression)
+        if key in self.OPERATIONS:
+            await self.start_operation(key)
             return
+        field = self.fields[self.active_field]
+        expression = field.value or ""
         if key == "AC":
-            expression = ""
-        elif key == "⌫":
+            self.reset_entry()
+            self.display.value = ""
+            self.edited(event)
+            self.update()
+            await self.display.focus()
+            return
+        if key == "⌫":
             expression = expression[:-1]
         elif key == "+/-":
             expression = f"-({expression})" if expression else "-"
@@ -199,70 +310,61 @@ class CalcApp(ft.Container):
             if self.evaluated and key not in self.OPERATORS:
                 expression = ""
             expression += key
-        self.set_display(expression)
+        self.set_value(field, expression)
 
-    def set_display(self, expression):
+    def set_value(self, field, expression):
         self.evaluated = False
         if len(expression) > 100:
             self.status.value = "式は100文字までです。"
         else:
-            self.display.value = expression
+            field.value = expression
             self.status.value = "RAD"
-            self.display.update()
+            field.update()
         self.status.update()
 
-    def evaluate(self, _):
+    def evaluate(self):
+        operation = self.operation
+        first, second = [(field.value or "").strip() for field in self.bounds]
         try:
-            result = calculate("evaluate", parse_entry(self.display.value or "0"))
-        except (ValueError, ArithmeticError) as error:
+            if operation and self.bounds[0].visible and not (first and second):
+                raise ValueError("上の2つの入力欄を埋めてください。")
+            expression = parse_entry(self.display.value or ("" if operation else "0"))
+            if operation == "Σ":
+                terms, total = sequence(expression, second, first)
+                self.show_result(f"Σ = {total}", [f"n = {index} → {term}" for index, term in terms])
+                result = str(total)
+            elif operation == "漸化式":
+                general, terms = recurrence(expression, parse_entry(first), second)
+                formula = f"a(n) = {general}" if general is not None else "一般項を求められませんでした。"
+                self.show_result(formula, [f"a({index}) = {term}" for index, term in enumerate(terms)])
+                return
+            elif operation == "dy/dx":
+                result = calculate("differentiate", expression)
+            elif operation in {"∫ 不定", "∫ 定"}:
+                result = calculate("integrate", expression, "x", second, first) if operation == "∫ 定" else calculate("integrate", expression)
+            else:
+                result = calculate("evaluate", expression)
+        except (ValueError, ArithmeticError, NotImplementedError) as error:
             self.status.value = str(error)
             self.status.update()
             return
         if len(result) > 100:
-            self.show_dialog("計算結果", [ft.Text(result, selectable=True)])
+            self.show_result("計算結果", [result])
             return
-        self.set_display(result)
+        self.reset_entry()
+        self.display.value = result
+        self.status.value = "RAD"
         self.evaluated = True
+        self.update()
 
-    def show_options(self, operation, expression):
-        variable = ft.Dropdown(
-            label="変数", value="x", width=100,
-            options=[ft.DropdownOption(name) for name in ("x", "y", "z", "n", "t", "a", "b")],
-        )
-        lower = ft.TextField(label="下限", width=120)
-        upper = ft.TextField(label="上限", width=120)
-        if operation == "数列":
-            lower.label, lower.value = "開始 n", "1"
-            upper.label, upper.value = "終了 n", "5"
-            fields = [ft.Text("一般項の変数には n を使います。"), ft.Row([lower, upper])]
-        elif operation == "積分":
-            fields = [ft.Row([variable, lower, upper]), ft.Text("上下限を空欄にすると不定積分になります。")]
-        else:
-            fields = [variable]
-
-        def calculate_result(_):
-            try:
-                parsed = parse_entry(expression or "0")
-                if operation == "数列":
-                    terms, total = sequence(parsed, lower.value or "", upper.value or "")
-                    result = f"和 = {total}\n" + "\n".join(f"n = {index}   →   {term}" for index, term in terms)
-                else:
-                    kind = "integrate" if operation == "積分" else "differentiate"
-                    result = calculate(kind, parsed, variable.value, lower.value or "", upper.value or "")
-            except (ValueError, ArithmeticError, NotImplementedError) as error:
-                result = str(error)
-            self.page.pop_dialog()
-            self.show_dialog(operation, [ft.Text(result, size=18, selectable=True)])
-
-        self.show_dialog(operation, [ft.Text(expression or "0", selectable=True), *fields], calculate_result)
-
-    def show_dialog(self, title, controls, calculate_result=None):
-        actions = [ft.TextButton("閉じる", on_click=lambda _: self.page.pop_dialog())]
-        if calculate_result is not None:
-            actions.append(ft.Button("計算", on_click=calculate_result))
+    def show_result(self, title, lines):
         self.page.show_dialog(ft.AlertDialog(
-            modal=True, title=ft.Text(title), actions=actions,
-            content=ft.Column(controls, width=390, tight=True, scroll=ft.ScrollMode.AUTO),
+            modal=True, title=ft.Text(title, selectable=True),
+            actions=[ft.TextButton("閉じる", on_click=lambda _: self.page.pop_dialog())],
+            content=ft.Column(
+                [ft.Text(line, selectable=True) for line in lines],
+                width=390, tight=True, scroll=ft.ScrollMode.AUTO,
+            ),
         ))
 
 

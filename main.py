@@ -150,7 +150,7 @@ class CalcApp(ft.Container):
         ("sin", "cos", "tan", "ln"),
         ("log10", "sqrt", "exp", "π"),
         ("x", "y", "n", "e"),
-        ("(", ")", "^", "⌫"),
+        ("(", ")", "^", "a", "⌫"),
         ("dy/dx", "∫ 不定", "∫ 定", "Σ", "漸化式"),
     )
     BASIC_KEYS = (

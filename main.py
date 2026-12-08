@@ -198,7 +198,7 @@ class CalcApp(ft.Container):
             )
             for index in range(2)
         ]
-        self.operation_label = ft.Text("", size=21, color=ft.Colors.WHITE)
+        self.operation_label = ft.Container()
         self.next_button = ft.TextButton("次へ", on_click=self.advance, visible=False)
         self.fields = [*self.bounds, self.display]
         self.operation_row = ft.Row([
@@ -223,11 +223,19 @@ class CalcApp(ft.Container):
             background = ft.Colors.INDIGO_400
         elif key in {"AC", "+/-", "%"}:
             background, foreground = ft.Colors.BLUE_GREY_200, ft.Colors.BLACK
+        content = self.operation_text(key) if key.startswith("∫") else key
         return ft.Button(
-            key, expand=2 if key == "0" else 1, height=44,
+            content, data=key, expand=2 if key == "0" else 1, height=44,
             bgcolor=background, color=foreground, style=ft.ButtonStyle(padding=0),
             on_click=self.button_clicked,
         )
+
+    @staticmethod
+    def operation_text(label):
+        return ft.Text(spans=[
+            ft.TextSpan("∫", style=ft.TextStyle(font_family="DejaVu Sans")),
+            ft.TextSpan(label[1:]),
+        ])
 
     def edited(self, _):
         self.evaluated = False
@@ -244,7 +252,11 @@ class CalcApp(ft.Container):
         self.evaluated = False
         labels = self.OPERATIONS[operation]
         self.operation_row.visible = True
-        self.operation_label.value = operation
+        self.operation_label.content = (
+            self.operation_text(operation) if operation.startswith("∫") else ft.Text(operation)
+        )
+        self.operation_label.content.color = ft.Colors.WHITE
+        self.operation_label.content.size = 21
         self.display.hint_text = labels[-1]
         self.display.value = ""
         for index, field in enumerate(self.bounds):
@@ -281,7 +293,7 @@ class CalcApp(ft.Container):
         self.display.hint_text = "0"
 
     async def button_clicked(self, event):
-        key = event.control.content
+        key = event.control.data
         if key == "=":
             await self.enter(event)
             return

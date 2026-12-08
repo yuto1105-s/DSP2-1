@@ -2,6 +2,7 @@ import ast
 import operator
 
 import flet as ft
+import flet.canvas as cv
 import sympy as sp
 
 
@@ -231,11 +232,18 @@ class CalcApp(ft.Container):
         )
 
     @staticmethod
-    def operation_text(label):
-        return ft.Text(spans=[
-            ft.TextSpan("∫", style=ft.TextStyle(font_family="DejaVu Sans")),
-            ft.TextSpan(label[1:]),
-        ])
+    def operation_text(label, size=14):
+        integral = cv.Canvas(
+            shapes=[cv.Path([
+                cv.Path.MoveTo(11, 3),
+                cv.Path.CubicTo(8, 0, 7, 4, 6, 10),
+                cv.Path.CubicTo(5, 16, 4, 21, 1, 18),
+            ], paint=ft.Paint(color=ft.Colors.WHITE, stroke_width=1.5,
+                              style=ft.PaintingStyle.STROKE))],
+            width=12, height=20,
+        )
+        return ft.Row([integral, ft.Text(label[2:], size=size, color=ft.Colors.WHITE)],
+                      tight=True, spacing=2)
 
     def edited(self, _):
         self.evaluated = False
@@ -253,10 +261,9 @@ class CalcApp(ft.Container):
         labels = self.OPERATIONS[operation]
         self.operation_row.visible = True
         self.operation_label.content = (
-            self.operation_text(operation) if operation.startswith("∫") else ft.Text(operation)
+            self.operation_text(operation, size=21) if operation.startswith("∫")
+            else ft.Text(operation, size=21, color=ft.Colors.WHITE)
         )
-        self.operation_label.content.color = ft.Colors.WHITE
-        self.operation_label.content.size = 21
         self.display.hint_text = labels[-1]
         self.display.value = ""
         for index, field in enumerate(self.bounds):
